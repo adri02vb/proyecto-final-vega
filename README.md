@@ -84,6 +84,10 @@ El notebook `06_validaciones` ejecuta **25 comprobaciones** reales (infraestruct
 
 ## 6. CI/CD y estructura del repositorio
 
+**Repositorio:** https://github.com/adri02vb/proyecto-final-vega
+
+Flujo de trabajo: rama `feature/proyecto-final-vega` → Pull Request → `main`; el job se despliega como código con `databricks bundle deploy --target dev|prod`.
+
 ```
 M4-proyecto-final-vega/
 ├── 00_config.ipynb          # variables del proyecto
