@@ -1,0 +1,80 @@
+# Declarative Automation Bundle (DAB) · Proyecto Final · Módulo 4
+# Componente 4 del examen · C4 · CI/CD · Sección 5
+# Adriana Vega Barrantes · Universidad Latina de Costa Rica
+#
+# Define el job de orquestación del pipeline medallón como código:
+#   databricks bundle validate
+#   databricks bundle deploy --target dev
+#   databricks bundle deploy --target prod
+#   databricks bundle run pf_vega_orquestacion_medallon --target dev
+
+bundle:
+  name: proyecto-final-vega
+
+variables:
+  catalogo:
+    description: Catálogo de Unity Catalog del proyecto
+    default: proyecto_final_vega
+  notebook_prefix:
+    description: Carpeta del workspace donde viven los notebooks
+    default: /Workspace/Users/adriana.vega02@outlook.com/M4-proyecto-final-vega
+
+targets:
+  dev:
+    mode: development
+    default: true
+    variables:
+      catalogo: proyecto_final_vega
+  prod:
+    mode: production
+    variables:
+      catalogo: proyecto_final_vega
+
+resources:
+  jobs:
+    pf_vega_orquestacion_medallon:
+      name: pf_vega_orquestacion_medallon
+      description: >
+        Pipeline medallón del proyecto final: bronze (ingesta incremental Auto
+        Loader) → silver (limpieza y JOIN) → gold (agregados y calidad) →
+        gobernanza (row filter, masks y tags). Corre sobre compute serverless.
+      schedule:
+        quartz_cron_expression: "0 0 6 ? * *"
+        timezone_id: America/Costa_Rica
+        pause_status: UNPAUSED
+      tasks:
+        - task_key: bronze
+          notebook_task:
+            notebook_path: ${var.notebook_prefix}/01_bronze
+            source: WORKSPACE
+
+        - task_key: silver
+          depends_on:
+            - task_key: bronze
+          max_retries: 2
+          min_retry_interval_ms: 30000
+          notebook_task:
+            notebook_path: ${var.notebook_prefix}/02_silver
+            source: WORKSPACE
+
+        - task_key: gold
+          depends_on:
+            - task_key: silver
+          max_retries: 2
+          min_retry_interval_ms: 30000
+          notebook_task:
+            notebook_path: ${var.notebook_prefix}/03_gold
+            source: WORKSPACE
+            base_parameters:
+              # La prueba negativa del INSERT inválido se omite en el job;
+              # en el notebook se ejecuta y falla a propósito como evidencia.
+              ejecutar_prueba_negativa: "no"
+
+        - task_key: gobernanza
+          depends_on:
+            - task_key: gold
+          max_retries: 1
+          min_retry_interval_ms: 30000
+          notebook_task:
+            notebook_path: ${var.notebook_prefix}/04_gobernanza
+            source: WORKSPACE

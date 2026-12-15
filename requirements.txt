@@ -1,0 +1,4 @@
+# El pipeline completo corre dentro de Databricks (PySpark, Delta y SQL
+# incluidos en el runtime), por lo que no hay dependencias de ejecución.
+# Esta dependencia es solo para la terminal de CI/CD (API de Jobs y bundles):
+databricks-sdk

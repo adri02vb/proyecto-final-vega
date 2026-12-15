@@ -1,0 +1,17 @@
+# Databricks / bundles
+.databricks/
+.bundle/
+.bundle-dev/
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Estado y checkpoints locales
+tmp/
+checkpoints/
