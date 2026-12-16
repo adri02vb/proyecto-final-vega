@@ -52,7 +52,8 @@
 <section class="slide active">
   <h1>Proyecto Final · Módulo 4</h1>
   <p style="font-size:1.35rem;margin-top:6px">Pipeline medallón completo con ingesta incremental, calidad de datos, gobernanza, orquestación, CI/CD y observabilidad</p>
-  <div style="margin-top:34px">
+  <p class="muted" style="margin-top:16px;font-size:1.05rem;max-width:760px">Este proyecto convierte las transacciones de una panadería ficticia en información útil para comparar franquicias. La arquitectura Medallón separa los datos originales (bronze), los datos limpios (silver) y los indicadores de negocio (gold).</p>
+  <div style="margin-top:24px">
     <p><b>Adriana Vega Barrantes</b></p>
     <p class="muted">Universidad Latina de Costa Rica · Técnico en Ingeniería de Datos con Databricks</p>
     <p class="muted">Profesor: Andrés Calvo Vargas · Diciembre 2026</p>
@@ -73,6 +74,7 @@
     <tr><td>Butter Bliss</td><td>US</td><td>USD 2,514.00</td><td>—</td><td>—</td></tr>
   </table>
   <p class="muted" style="margin-top:14px">Respuesta desde <b>gold_vega.ventas_por_franquicia</b> (48 franquicias) · notebook 03_gold</p>
+  <p class="muted" style="margin-top:12px">Los ingresos muestran cuánto vende cada franquicia; las transacciones indican actividad; los clientes únicos evitan contar dos veces a la misma persona y el ticket promedio relaciona los ingresos con la cantidad de compras.</p>
 </section>
 
 <!-- 3 · Fuente -->
@@ -90,6 +92,7 @@
     <div class="card"><div class="num">300 / 48</div><div class="lbl">clientes / franquicias</div></div>
   </div>
   <p class="muted">Llaves verificadas: transactionID único · JOIN 100% por customerID y franchiseID</p>
+  <p class="muted" style="margin-top:10px">Separar las 3,333 transacciones en 1,667 y 1,666 permite demostrar que el pipeline incorpora archivos nuevos sin volver a cargar los anteriores.</p>
 </section>
 
 <!-- 4 · Arquitectura -->
@@ -113,6 +116,7 @@
     <div class="step" style="border-color:var(--ok)"><b>C4 · CI/CD</b><small>databricks.yml<br/>targets dev / prod<br/>GitHub: feature → PR → main</small></div>
   </div>
   <p class="muted">Catálogo proyecto_final_vega · esquemas bronze_vega, silver_vega, gold_vega, gobernanza_vega, control_vega</p>
+  <p class="muted" style="margin-top:10px">La preparación genera archivos JSON; Bronze conserva el origen; Silver corrige y relaciona los datos; Gold calcula los indicadores. Unity Catalog, gobernanza y observabilidad acompañan todo el recorrido.</p>
 </section>
 
 <!-- 5 · V1 -->
@@ -125,6 +129,7 @@
     <li>Dimensiones: clientes_raw 300 · franquicias_raw 48.</li>
   </ul>
   <div class="quote" style="border-color:var(--warn)"><b>Lección documentada:</b> un lote reescrito fue re-ingresado una vez; corrección con DROP + limpieza de checkpoint + dos pasadas limpias. Evidencia de aprendizaje en 01_bronze.</div>
+  <p class="muted" style="margin-top:12px">Auto Loader detecta archivos nuevos y registra el progreso en un checkpoint. Así, la siguiente ejecución continúa desde lo ya procesado sin cargar otra vez los mismos archivos.</p>
 </section>
 
 <!-- 6 · V2 -->
@@ -143,6 +148,7 @@
     <div class="card"><div class="num">0</div><div class="lbl">sin franquicia</div></div>
     <div class="card"><div class="num">0</div><div class="lbl">fechas inválidas</div></div>
   </div>
+  <p class="muted" style="margin-top:12px">Los datos de origen pueden traer tipos incorrectos, nulos o duplicados. Silver convierte fechas y montos, conserva una fila por transactionID y une las ventas con clientes y franquicias para producir una base consistente.</p>
 </section>
 
 <!-- 7 · C1 -->
@@ -157,6 +163,7 @@
     <li>La fila mala fue <b>rechazada</b>; la tabla quedó intacta: 48 filas, venta mínima 177.00.</li>
     <li>Celda condicional: en el notebook falla a propósito (evidencia); el job pasa <span style="font-family:monospace">ejecutar_prueba_negativa=no</span>.</li>
   </ul>
+  <p class="muted" style="margin-top:12px">Las restricciones NOT NULL y CHECK se aplican en la tabla Delta: una venta negativa incumple la regla y Databricks rechaza esa operación, protegiendo los registros válidos.</p>
 </section>
 
 <!-- 8 · C2 -->
@@ -176,6 +183,7 @@
     <li><b>Tres corridas reales SUCCEEDED:</b> 687383406728881 (2 min 07 s), 480786126643565 y 984109424760209 (automática de las 6:00 a.m.).</li>
     <li>Evidencia en <span style="font-family:monospace">system.lakeflow.job_run_timeline</span> y en la UI de Jobs (grafo + historial).</li>
   </ul>
+  <p class="muted" style="margin-top:12px">Lakeflow Jobs ejecuta Bronze, Silver, Gold y gobernanza en el orden correcto. Las dependencias evitan que una etapa comience antes de que termine la anterior y los reintentos ayudan ante fallos temporales.</p>
 </section>
 
 <!-- 9 · C3 -->
@@ -189,6 +197,7 @@
     <li><b>Tags</b> clasificacion=pii en cardNumber y email_address.</li>
   </ul>
   <p class="muted">Limitación documentada: GRANT solo por application ID (por nombre falla con PRINCIPAL_DOES_NOT_EXIST).</p>
+  <p class="muted" style="margin-top:10px">El mínimo privilegio limita el acceso a lo necesario: los row filters restringen filas por país, las column masks ocultan datos sensibles y los tags clasifican columnas como información personal.</p>
 </section>
 
 <!-- 10 · C4 -->
@@ -200,6 +209,7 @@
     <li>requirements.txt y .gitignore listos.</li>
   </ul>
   <div class="quote" style="border-color:var(--warn)"><b>Flujo:</b> rama <span style="font-family:monospace">feature/...</span> → Pull Request → <span style="font-family:monospace">main</span> · PRs #1 y #2 integrados (repositorio público en GitHub)</div>
+  <p class="muted" style="margin-top:12px">El archivo databricks.yml define el despliegue como configuración (bundle) y el flujo completo se probó en GitHub: la rama de trabajo se integró a main mediante Pull Request, con revisiones y merge reales.</p>
 </section>
 
 <!-- 11 · C5 -->
@@ -212,6 +222,31 @@
     <li>Evidencia: <b>DESCRIBE DETAIL</b> (clusteringColumns) y <b>DESCRIBE HISTORY</b> (CLUSTER BY, OPTIMIZE y <b>2 STREAMING UPDATE</b> = los dos lotes de ingesta).</li>
   </ul>
   <p class="muted">Soporte: 06_validaciones · 25 comprobaciones · resultado 25/25 PASS · guardadas en control_vega.validaciones</p>
+  <p class="muted" style="margin-top:10px">La auditoría muestra quién hizo qué; el linaje revela de dónde provienen los datos; el historial registra las operaciones de la tabla. Liquid Clustering y OPTIMIZE reorganizan los archivos para acelerar las consultas.</p>
+</section>
+
+<!-- 12 · O4 -->
+<section class="slide">
+  <h2><span class="badge green">O4 · complementario</span> Monitoreo con alertas <span class="muted" style="font-size:1rem">· notebook 12_O4_monitoreo_alertas</span></h2>
+  <ul>
+    <li><b>Monitor nativo Data Profiling</b> sobre <span style="font-family:monospace">gold_vega.ventas_por_franquicia</span>: perfil de columnas cada día a las 7:00 a.m., dashboard de métricas y correo si falla (estado ACTIVE).</li>
+    <li><b>SQL Alert</b> <span style="font-family:monospace">pf_vega_alerta_ventas_negativas</span>: cada día a las 8:00 a.m. cuenta las ventas negativas y se dispara si el resultado es mayor que 0.</li>
+    <li><b>Evaluación registrada</b> (16-dic-2026): estado OK, resultado 0 — no hay ventas negativas, la regla de negocio se cumple.</li>
+    <li><b>5 reglas de negocio</b> con resultados reales en <span style="font-family:monospace">control_vega.monitoreo_calidad_o4</span>: 5/5 PASS (ingresos gold = silver = 66,471.00).</li>
+  </ul>
+  <p class="muted" style="margin-top:12px">El monitor perfila los datos cada día y la alerta vigila una regla concreta: si mañana apareciera una venta negativa, la evaluación pasaría de OK a TRIGGERED y avisaría. Tema opcional agregado como complemento: no reemplaza ningún componente.</p>
+</section>
+
+<!-- 13 · O9 -->
+<section class="slide">
+  <h2><span class="badge green">O9 · complementario</span> Agentes <span class="muted" style="font-size:1rem">· notebook 13_O9_agentes</span></h2>
+  <ul>
+    <li><b>Agente:</b> Genie Code, el agente de Databricks que trabaja directamente sobre el workspace.</li>
+    <li><b>Prompt:</b> auditar el estado del pipeline Medallón y analizar la calidad de sus resultados, sin modificaciones destructivas.</li>
+    <li><b>Qué hizo:</b> revisó los notebooks del proyecto, consultó las tablas y ejecutó 12 comprobaciones reales (conteos, duplicados, nulos, tipos, montos, fechas, validaciones, job y permisos).</li>
+    <li><b>Resultado:</b> todo saludable — 3,333 filas sin duplicados, tipos correctos, 25/25 validaciones PASS y 3 corridas del job SUCCEEDED. Sin problemas nuevos, sin correcciones necesarias.</li>
+  </ul>
+  <p class="muted" style="margin-top:12px">La auditoría es reproducible: la celda 8.3 del notebook 13 ejecuta las mismas consultas y devuelve los mismos valores. Tema opcional agregado como complemento.</p>
 </section>
 
 <!-- 12 · Rúbrica y cierre -->
@@ -227,9 +262,10 @@
   </table>
   <p style="margin-top:16px;font-size:1.25rem"><b>≈ 80% asegurado con evidencia real</b> antes de la defensa.</p>
   <p class="muted" style="margin-top:10px">Temas opcionales: O4 y O9 agregados como complemento (notebooks 12 y 13), sin reemplazar componentes · guion completo en 09_presentacion</p>
+  <p class="muted" style="margin-top:8px">Los componentes obligatorios ya cubren el pipeline de punta a punta; O4 y O9 lo complementan sin reemplazar nada ni sumar puntos a la rúbrica.</p>
 </section>
 
-<div class="footer"><span>Adriana Vega Barrantes · Proyecto Final Módulo 4</span><span id="counter">1 / 12</span></div>
+<div class="footer"><span>Adriana Vega Barrantes · Proyecto Final Módulo 4</span><span id="counter">1 / 14</span></div>
 <div class="nav"><button onclick="go(-1)">←</button><button onclick="go(1)">→</button></div>
 
 <script>
