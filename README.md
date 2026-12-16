@@ -27,16 +27,46 @@ Respuesta (tabla `gold_vega.ventas_por_franquicia`, 48 franquicias): **Baked Bli
 ```mermaid
 flowchart LR
     A["samples.bakehouse<br/>sales_transactions"] -->|"07_preparacion_datos<br/>pmod(transactionID,2)"| B["Volume landing<br/>lote_1 (1.667) · lote_2 (1.666)<br/>JSON"]
-    D1["dimensiones JSON<br/>clientes · franquicias"] --> C2[("bronze.clientes_raw · franquicias_raw")]
-    B -->|"Auto Loader cloudFiles<br/>01_bronze · trigger availableNow"| C[("bronze.ventas_raw<br/>3.333 filas<br/>CLUSTER BY transactionID")]
-    C -->|"02_silver · tipos, nulos,<br/>dedup row_number, JOINs"| S[("silver.ventas · clientes · franquicias<br/>row filter · masks · tags")]
+    D1["dimensiones JSON<br/>clientes (300) · franquicias (48)"] --> C2[("bronze.clientes_raw · franquicias_raw")]
+    B -->|"Auto Loader cloudFiles + checkpoint<br/>01_bronze · trigger availableNow"| C[("bronze.ventas_raw · tabla Delta<br/>3.333 filas<br/>CLUSTER BY transactionID")]
+    C -->|"02_silver · tipos, nulos,<br/>dedup row_number, JOINs"| S[("silver.ventas · clientes · franquicias")]
     C2 --> S
     S -->|"03_gold · GROUP BY franquicia<br/>CHECK + NOT NULL"| G[("gold.ventas_por_franquicia<br/>48 franquicias")]
     G --> V[("control.validaciones<br/>25 comprobaciones")]
-    subgraph GOB["04_gobernanza · permisos mínimos, row filter, masks, tags"]
+
+    subgraph JOB["C2 · Orquestación · Lakeflow Job diario 6 a.m."]
+        J["bronze → silver → gold → gobernanza<br/>dependencias · reintentos · disparador"]
     end
-    subgraph JOB["Lakeflow Job diario 6 a.m.<br/>bronze → silver → gold → gobernanza<br/>reintentos + disparador"]
+    J -. orquesta .-> C
+    J -. orquesta .-> S
+    J -. orquesta .-> G
+
+    subgraph GOB["C3 · Gobernanza · 04_gobernanza"]
+        RF["row filter filtrar_pais · masks email/tarjeta<br/>tags pii · permisos mínimos (Unity Catalog)"]
     end
+    RF -. protege .-> S
+
+    subgraph OBS["C5 · Observabilidad · 05_observabilidad"]
+        SY["system.access.audit · table_lineage<br/>job_run_timeline · OPTIMIZE"]
+    end
+    SY -. vigila .-> C
+    SY -. vigila .-> G
+
+    subgraph CICD["C4 · CI/CD · GitHub + databricks.yml"]
+        GH["Git folder · rama feature → PR → main<br/>bundle dev/prod · deploy como código"]
+    end
+    GH -. despliega .-> J
+
+    subgraph O4["O4 · Monitoreo con alertas · complementario"]
+        M["Monitor Data Profiling sobre gold · diario 7 a.m.<br/>SQL Alert ventas_negativas > 0 · diaria 8 a.m."]
+    end
+    M -. monitorea .-> G
+
+    subgraph O9["O9 · Agentes · complementario"]
+        AG["Genie Code · auditoría del pipeline<br/>12 comprobaciones reales · 0 problemas"]
+    end
+    AG -. audita .-> C
+    AG -. audita .-> G
 ```
 
 **Unity Catalog:** catálogo `proyecto_final_vega` con un esquema por capa: `bronze_vega`, `silver_vega`, `gold_vega`, `gobernanza_vega` (funciones y tabla de mapeo) y `control_vega` (validaciones). Volume de aterrizaje: `bronze_vega.landing`.
