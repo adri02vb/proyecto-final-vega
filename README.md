@@ -158,7 +158,7 @@ M4-proyecto-final-vega/
 ├── 12_O4_monitoreo_alertas.ipynb # O4 · monitor Data Profiling + SQL Alert
 ├── 13_O9_agentes.ipynb       # O9 · auditoría del agente Genie Code
 ├── databricks.yml            # bundle con targets dev/prod
-├── presentacion.html         # diapositivas (12 pantallas)
+├── presentacion.html         # diapositivas (14 pantallas)
 ├── resumen_proyecto.txt      # resumen exportable
 ├── requirements.txt
 └── .gitignore
@@ -185,9 +185,13 @@ Todo el código reutilizado está citado en la celda de introducción de cada no
 
 ## 9. Cómo reproducir
 1. Workspace Databricks Free Edition con Unity Catalog habilitado.
-2. Ejecutar `00_config` (crea catálogo, esquemas y volume), luego `07_preparacion_datos` (lote 1), `01_bronze` (pasada 1), regresar el lote 2 (`07`, widget `lote=2`), `01_bronze` (pasada 2).
-3. Ejecutar `02_silver`, `03_gold`, `04_gobernanza`, `05_observabilidad`, `06_validaciones`.
+2. Ejecutar `00_config` (crea catálogo, esquemas y volume), luego `07_preparacion_datos` (lote 1), `01_bronze` (pasada 1), regresar el lote 2 (`07`, widget `lote=2`), `01_bronze` (pasada 2). **Precaución contra duplicados:** no re-ejecutar `01_bronze` si se reescribió un archivo del volume con contenido distinto — Auto Loader procesa un archivo reescrito como nuevo (el checkpoint registra archivos, no su contenido). Una re-ingesta sin archivos nuevos no agrega filas (idempotencia, demostrada).
+3. Ejecutar `02_silver`, `03_gold`, `04_gobernanza`, `05_observabilidad`, `06_validaciones` (resultado esperado: 25/25 PASS).
 4. Crear/lanzar el job de `08_orquestacion` (o desplegar el bundle con `databricks bundle deploy`).
+5. Tema opcional O4: `12_O4_monitoreo_alertas` — documenta el monitor Data Profiling sobre `gold` y la SQL Alert `pf_vega_alerta_ventas_negativas`; ejecutar sus celdas muestra las 5 reglas de negocio con resultados reales y el historial de evaluaciones de la alerta (el monitor corre solo cada día a las 7:00 am y la alerta a las 8:00 am).
+6. Tema opcional O9: `13_O9_agentes` — ejecutar la celda 8.3 reproduce la auditoría de Genie Code sobre el pipeline (mismas consultas, mismos resultados).
+
+Los notebooks 12 y 13 no forman parte del job de orquestación por diseño: son complementarios al pipeline (monitoreo y auditoría), no etapas de la ingesta diaria, y el job C2 se dejó intacto.
 
 ---
 
