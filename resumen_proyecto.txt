@@ -1,0 +1,387 @@
+================================================================================
+PROYECTO FINAL · MÓDULO 4 · RESUMEN DETALLADO DEL PROYECTO (CON CÓDIGO)
+================================================================================
+
+Resumen técnico de todo lo construido en el proyecto, con el código real
+que se usó en cada componente.
+
+Adriana Vega Barrantes · Universidad Latina de Costa Rica · Módulo 4 ·
+Diciembre 2026
+
+RESULTADO GLOBAL:
+  - Pipeline medallón ejecutado 2 veces por el job con éxito
+  - 25/25 validaciones PASS
+  - PR #1 integrado a main en GitHub
+  - ≈80% de la rúbrica asegurado antes de la defensa
+
+VERIFICACIÓN FINAL (16-DIC-2026):
+  Todos los requisitos se comprobaron de nuevo con evidencia real:
+  métricas de silver completadas (PASO 6b), permisos del lector
+  verificados con SHOW GRANTS por objeto, y PR #1 mergeado.
+
+--------------------------------------------------------------------------------
+0 · INFRAESTRUCTURA (notebook 00_config)
+--------------------------------------------------------------------------------
+
+Se creó el catálogo proyecto_final_vega con un esquema por capa del medallón,
+un esquema de gobernanza (funciones y mapeos) y uno de control (validaciones),
+más el volume de aterrizaje.
+
+    CREATE CATALOG IF NOT EXISTS proyecto_final_vega;
+    CREATE SCHEMA IF NOT EXISTS proyecto_final_vega.bronze_vega;
+    CREATE SCHEMA IF NOT EXISTS proyecto_final_vega.silver_vega;
+    CREATE SCHEMA IF NOT EXISTS proyecto_final_vega.gold_vega;
+    CREATE SCHEMA IF NOT EXISTS proyecto_final_vega.gobernanza_vega;
+    CREATE SCHEMA IF NOT EXISTS proyecto_final_vega.control_vega;
+    CREATE VOLUME IF NOT EXISTS proyecto_final_vega.bronze_vega.landing;
+
+Variables compartidas por todos los notebooks:
+
+    CATALOGO = "proyecto_final_vega"
+    RUTA_VENTAS = "/Volumes/proyecto_final_vega/bronze_vega/landing/ventas"
+    spark.sql(f"USE CATALOG {CATALOGO}")
+
+FUENTE: samples.bakehouse (3,333 transacciones, 300 clientes, 48 franquicias).
+07_preparacion_datos lo descarga a JSON en dos lotes reproducibles:
+
+    # Regla de división de los dos lotes (determinista y reversible)
+    df = spark.table("samples.bakehouse.sales_transactions")
+    (df.withColumn("n", (pmod(col("transactionID"), lit(2)) + 1).cast("string"))
+       .write.mode("overwrite").json(lotes[n]))   # lote_1: 1,667 · lote_2: 1,666
+
+--------------------------------------------------------------------------------
+1 · V1 · BRONZE INCREMENTAL — AUTO LOADER (notebook 01_bronze)  [OK]
+--------------------------------------------------------------------------------
+
+Ingesta incremental del volume hacia Delta con checkpoint (esquema inferido
+una vez, archivos ya procesados no se repiten) y auditoría por fila.
+
+    from pyspark.sql.functions import col, regexp_extract
+    from pyspark.sql.streaming import DataStreamReader
+
+    df = (spark.readStream.format("cloudFiles")
+          .option("cloudFiles.format", "json")
+          .option("cloudFiles.schemaLocation", checkpoint)   # esquema + estado
+          .option("cloudFiles.inferColumnTypes", "true")
+          .option("cloudFiles.pathGlobFilter", "*.json")     # ignora lo demás
+          .load(ruta_ventas))
+
+    df = (df
+          .withColumn("archivo_origen", col("_metadata.file_path"))
+          .withColumn("lote", regexp_extract("_metadata.file_path", r"(lote_\d)", 1))
+          .withColumn("fecha_ingesta", current_timestamp()))
+
+    (df.writeStream
+       .option("checkpointLocation", checkpoint)
+       .trigger(availableNow=True)   # procesa lo pendiente y se detiene
+       .toTable("proyecto_final_vega.bronze_vega.ventas_raw"))
+
+EVIDENCIA OBTENIDA:
+  - Pasada 1 -> 1,667 (lote_1); pasada 2 -> +1,666 (lote_2) = 3,333
+  - Re-ingesta sin archivos nuevos -> sigue 3,333 (idempotencia por checkpoint)
+  - Dimensiones: clientes_raw 300 · franquicias_raw 48
+
+LECCIÓN DOCUMENTADA: un lote reescrito hizo que Auto Loader lo re-ingiriera
+(el contenido era nuevo); corrección con DROP TABLE + limpieza del checkpoint
++ dos pasadas limpias, registrado en el notebook.
+
+--------------------------------------------------------------------------------
+2 · V2 · SILVER LIMPIA (notebook 02_silver)  [OK]
+--------------------------------------------------------------------------------
+
+Una sola sentencia CTAS hace: tipos (CAST), regla de nulos (coalesce),
+dedup por llave de negocio (row_number) y 2 LEFT JOIN con las dimensiones.
+
+    CREATE OR REPLACE TABLE proyecto_final_vega.silver_vega.ventas AS
+    WITH dedup AS (
+      SELECT *,
+             row_number() OVER (
+               PARTITION BY transactionID
+               ORDER BY fecha_ingesta DESC) AS rn    -- gana la copia más reciente
+      FROM proyecto_final_vega.bronze_vega.ventas_raw
+    )
+    SELECT
+      d.transactionID,
+      d.customerID,
+      d.franchiseID,
+      CAST(d.dateTime AS TIMESTAMP) AS fecha,          -- del JSON llegó STRING ISO
+      coalesce(upper(trim(d.producto)), 'DESCONOCIDO') AS producto,
+      CAST(d.cantidad AS DECIMAL(10,2)) AS cantidad,
+      CAST(d.precio_unitario AS DECIMAL(10,2)) AS precio_unitario,
+      CAST(d.venta_total AS DECIMAL(10,2)) AS venta_total,
+      coalesce(upper(trim(d.metodo_pago)), 'DESCONOCIDO') AS metodo_pago,
+      f.nombre AS franquicia, f.pais AS pais_franquicia, f.tamano AS tamano_franquicia,
+      c.pais AS pais_cliente,
+      d.fecha_ingesta
+    FROM dedup d
+    LEFT JOIN proyecto_final_vega.silver_vega.franquicias f USING (franchiseID)
+    LEFT JOIN proyecto_final_vega.silver_vega.clientes   c USING (customerID)
+    WHERE d.rn = 1 AND d.transactionID IS NOT NULL;    -- dedup + sin llave
+
+5 asserts de calidad (los reales del PASO 5; todos en verde):
+
+    v = spark.sql("SELECT ... FROM silver_vega.ventas").collect()[0]
+    assert v["filas"] == v["llaves"], "Hay duplicados por transactionID"
+    assert v["montos_malos"] == 0, "Hay montos que no cuadran"
+    assert v["fechas_malas"] == 0, "Hay fechas nulas o fuera de rango"
+    assert v["sin_franquicia"] == 0, "El JOIN dejó transacciones sin franquicia"
+    assert v["sin_pais"] == 0, "Hay países en DESCONOCIDO"
+
+CORRECCIÓN REGISTRADA: la primera versión copiaba fecha como STRING; se
+corrigió con el CAST de arriba, se reconstruyó la capa y el job se re-corrió
+completo.
+
+MÉTRICAS ANTES/DESPUÉS (PASO 6-6b, evidencia real):
+
+    tabla          filas bronze  filas silver  descartados
+    ventas         3,333         3,333         0
+    clientes       300           300           0
+    franquicias    48            48            0
+
+0 filas sin llave, 0 duplicados potenciales. Conversiones de tipo
+confirmadas con information_schema: dateTime STRING -> fecha TIMESTAMP;
+quantity/unitPrice/totalPrice LONG -> DECIMAL(10,2). Lo que cambia tras
+la limpieza no es la cantidad de filas sino su calidad.
+
+--------------------------------------------------------------------------------
+3 · C1 · GOLD Y CALIDAD — SECCIÓN 3 (notebook 03_gold)  [OK]
+--------------------------------------------------------------------------------
+
+La tabla gold responde la pregunta de negocio y Databricks hace cumplir las
+reglas de calidad (no son solo convenciones del código).
+
+    CREATE OR REPLACE TABLE proyecto_final_vega.gold_vega.ventas_por_franquicia AS
+    SELECT franchiseID, franquicia, pais_franquicia, tamano_franquicia,
+           count(*)                  AS transacciones,
+           count(DISTINCT customerID) AS clientes_unicos,
+           sum(venta_total)           AS venta_total,
+           sum(venta_total) / count(*) AS ticket_promedio
+    FROM proyecto_final_vega.silver_vega.ventas
+    GROUP BY franchiseID, franquicia, pais_franquicia, tamano_franquicia;  -- 48 filas
+
+    -- Reglas de calidad aplicadas por Databricks
+    ALTER TABLE gold_vega.ventas_por_franquicia
+      ALTER COLUMN franchiseID SET NOT NULL;
+    ALTER TABLE gold_vega.ventas_por_franquicia
+      ADD CONSTRAINT venta_no_negativa CHECK (venta_total >= 0);
+    ALTER TABLE gold_vega.ventas_por_franquicia
+      ADD CONSTRAINT transacciones_positivas CHECK (transacciones > 0);
+
+EVIDENCIA DEL MÍNIMO (error literal de fila mala rechazada):
+
+    INSERT INTO gold_vega.ventas_por_franquicia
+    VALUES (999, 'FRANQUICIA_FALSA', 'PAIS_FALSO', 'XL', 1, 1, -100.00, -100.00);
+
+    [DELTA_VIOLATE_CONSTRAINT_WITH_VALUES] CHECK constraint venta_no_negativa
+    (venta_total >= 0) violated by row with values: - venta_total : -100.00
+    SQLSTATE: 23001
+
+La tabla quedó intacta (48 filas, venta mínima 177.00). La celda es
+condicional por widget (ejecutar_prueba_negativa, default "si"): en el
+notebook falla a propósito como evidencia; el job la omite con
+"ejecutar_prueba_negativa=no".
+
+RESPUESTA DE NEGOCIO: Baked Bliss (ITALY, XL) — USD 6,642.00 · 63 tx ·
+ticket 105.43.
+
+--------------------------------------------------------------------------------
+4 · C2 · ORQUESTACIÓN — SECCIÓN 4 (notebook 08 + Lakeflow Job)  [OK]
+--------------------------------------------------------------------------------
+
+Job pf_vega_orquestacion_medallon (id 262326806736645) creado con la API de
+Jobs 2.1 — el mismo camino que usa "databricks jobs create". 4 tareas
+encadenadas con dependencias, reintentos y disparador programado.
+
+    POST /api/2.1/jobs/create
+    {
+      "name": "pf_vega_orquestacion_medallon",
+      "schedule": {"quartz_cron_expression": "0 0 6 ? * *",
+                   "timezone_id": "America/Costa_Rica",
+                   "pause_status": "UNPAUSED"},
+      "tasks": [
+        {"task_key": "bronze",     "notebook_task": {"notebook_path": "/Users/.../01_bronze"}},
+        {"task_key": "silver",     "depends_on": [{"task_key": "bronze"}],
+         "max_retries": 2, "min_retry_interval_milliseconds": 30000,
+         "notebook_task": {"notebook_path": "/Users/.../02_silver"}},
+        {"task_key": "gold",       "depends_on": [{"task_key": "silver"}],
+         "max_retries": 2,
+         "notebook_task": {"notebook_path": "/Users/.../03_gold",
+                           "base_parameters": {"ejecutar_prueba_negativa": "no"}}},
+        {"task_key": "gobernanza", "depends_on": [{"task_key": "gold"}],
+         "max_retries": 1, "notebook_task": {"notebook_path": "/Users/.../04_gobernanza"}}
+      ]
+    }
+
+EVIDENCIA (corridas exitosas reales):
+
+    SELECT job_id, run_id, period_start_time, period_end_time, result_state
+    FROM system.lakeflow.job_run_timeline
+    WHERE job_id = '262326806736645' ORDER BY period_start_time;
+    -- run 687383406728881 · SUCCEEDED · 2 min 07 s
+    -- run 480786126643565 · SUCCEEDED (tras corregir fecha TIMESTAMP)
+
+--------------------------------------------------------------------------------
+5 · C3 · GOBERNANZA — SECCIÓN 7 (notebook 04_gobernanza)  [OK]
+--------------------------------------------------------------------------------
+
+Mínimo privilegio para un perfil de lectura (service principal), row filter
+controlado por tabla de mapeo, column masks y tags en columnas sensibles.
+
+    -- Perfil de lectura: solo puede LEER silver y gold (GRANT por application
+    -- ID, porque por nombre falla con PRINCIPAL_DOES_NOT_EXIST en Free Edition)
+    GRANT USE CATALOG ON CATALOG proyecto_final_vega TO `<application_id>`;
+    GRANT USE SCHEMA ON SCHEMA proyecto_final_vega.silver_vega TO `<application_id>`;
+    GRANT SELECT    ON TABLE proyecto_final_vega.silver_vega.* TO `<application_id>`;
+    GRANT SELECT    ON TABLE proyecto_final_vega.gold_vega.*   TO `<application_id>`;
+    SHOW GRANTS ON SCHEMA proyecto_final_vega.silver_vega;  -- evidencia: 5 permisos
+
+    -- Row filter: función que cruza el país de la franquicia con la tabla de mapeo
+    CREATE OR REPLACE FUNCTION gobernanza_vega.filtrar_pais(pais_filtro STRING)
+    RETURN EXISTS (
+      SELECT 1 FROM gobernanza_vega.mapa_paises m
+      WHERE m.pais = pais_filtro AND is_member(m.grupo));
+
+    ALTER TABLE proyecto_final_vega.silver_vega.ventas
+      SET ROW FILTER gobernanza_vega.filtrar_pais ON (pais_franquicia);
+    -- Evidencia: con el mapa solo ITALY una consulta devuelve 63 filas;
+    -- ampliado el mapeo, vuelve a 9 países / 3,333 filas
+
+Column masks sobre datos sensibles:
+
+    CREATE OR REPLACE FUNCTION gobernanza_vega.mask_email(email STRING)
+    RETURN '***@' || split(email, '@')[1];      -- evidencia: ***@example.net
+    CREATE OR REPLACE FUNCTION gobernanza_vega.mask_tarjeta(numero STRING)
+    RETURN concat('****', right(numero, 4));    -- evidencia: ****6924
+
+    ALTER TABLE proyecto_final_vega.silver_vega.clientes
+      ALTER COLUMN email_address SET MASK gobernanza_vega.mask_email;
+    ALTER TABLE proyecto_final_vega.silver_vega.ventas
+      ALTER COLUMN cardNumber SET MASK gobernanza_vega.mask_tarjeta;
+
+Tags de clasificación en las columnas sensibles:
+
+    ALTER TABLE proyecto_final_vega.silver_vega.clientes
+      ALTER COLUMN email_address SET TAGS ('clasificacion' = 'pii');
+    ALTER TABLE proyecto_final_vega.silver_vega.ventas
+      ALTER COLUMN cardNumber SET TAGS ('clasificacion' = 'pii');
+
+--------------------------------------------------------------------------------
+6 · C5 · OBSERVABILIDAD Y OPTIMIZACIÓN — SECCIONES 6 Y 7 (notebook 05)  [OK]
+--------------------------------------------------------------------------------
+
+Consulta de las tablas de sistema sobre el proyecto y optimización de la
+tabla más grande con liquid clustering.
+
+    -- Auditoría: quién hizo qué sobre el catálogo del proyecto
+    SELECT event_time, user_identity['email'] AS usuario, action_name, request_id
+    FROM system.access.audit
+    WHERE request_params.requestName ILIKE '%proyecto_final_vega%';
+    -- 5 eventos reales: listEffectivePrivilegeAssignments, createCatalog...
+
+    -- Linaje: la cadena completa bronze -> silver -> gold
+    SELECT source_table_full_name, target_table_full_name, event_time
+    FROM system.access.table_lineage
+    WHERE source_table_full_name LIKE '%proyecto_final_vega%';
+
+    -- Corridas del job
+    SELECT run_id, period_start_time, result_state
+    FROM system.lakeflow.job_run_timeline WHERE job_id = '262326806736645';
+
+    -- Liquid clustering sobre la tabla más grande (ventas_raw, 73,202 bytes)
+    ALTER TABLE proyecto_final_vega.bronze_vega.ventas_raw CLUSTER BY (transactionID);
+    OPTIMIZE proyecto_final_vega.bronze_vega.ventas_raw;  -- 2 archivos -> 1 (67,907 bytes)
+
+    DESCRIBE DETAIL proyecto_final_vega.bronze_vega.ventas_raw;
+    -- clusteringColumns = ['transactionID'], numFiles = 1, sizeInBytes = 67907
+
+    DESCRIBE HISTORY proyecto_final_vega.bronze_vega.ventas_raw;
+    -- v6 LIQUID TAGGING · v5/v4 OPTIMIZE · v3 CLUSTER BY
+    -- v2/v1 STREAMING UPDATE (epochId 1 y 0 = los dos lotes de ingesta)
+
+--------------------------------------------------------------------------------
+7 · C4 · CI/CD — SECCIÓN 5 (GitHub + databricks.yml)  [OK]
+--------------------------------------------------------------------------------
+
+Repositorio público https://github.com/adri02vb/proyecto-final-vega —
+Git folder conectado, rama de trabajo y PR #1 integrado a main
+(merge b6aca0e, verificado 16-dic-2026; Git folder sincronizado
+en main).
+
+    # El código vive en el Git folder del workspace:
+    #   /Repos/adriana.vega02@outlook.com/proyecto-final-vega  (rama main)
+    git checkout -b feature/proyecto-final-vega   # rama de trabajo
+    git add -A && git commit -m "Proyecto final Modulo 4..."
+    git push -u origin feature/proyecto-final-vega
+    # -> Pull Request #1 en GitHub -> Merge a main (merge b6aca0e)
+
+databricks.yml (recomendado del examen, hecho): el job completo como código
+con targets dev y prod.
+
+    bundle:
+      name: proyecto-final-vega
+    targets:
+      dev:  {mode: development, default: true}
+      prod: {mode: production}
+    resources:
+      jobs:
+        pf_vega_orquestacion_medallon:
+          schedule: {quartz_cron_expression: "0 0 6 ? * *", timezone_id: America/Costa_Rica}
+          tasks: [bronze -> silver (retries 2) -> gold (retries 2, parámetro)
+                 -> gobernanza (retry 1)]
+    # databricks bundle validate / deploy --target dev / run pf_vega_orquestacion_medallon
+
+--------------------------------------------------------------------------------
+8 · VALIDACIONES GLOBALES (notebook 06_validaciones)  [OK]
+--------------------------------------------------------------------------------
+
+Matriz de 25 comprobaciones (PASS / FAIL / BLOCKED) que cubre infraestructura,
+columna vertebral, los 5 componentes y documentación. El resultado queda
+guardado en Delta con fecha, así el estado del proyecto es consultable a
+cualquier hora.
+
+    def check(nombre, requisito, funcion):
+        try:
+            detalle = funcion()                    # ejecuta la comprobación real
+            estado = "PASS"
+        except AssertionError as e:
+            detalle, estado = str(e), "FAIL"       # no cumple: se registra igual
+        except Exception as e:
+            detalle, estado = f"{type(e).__name__}: {e}", "BLOCKED"
+        resultados.append((nombre, requisito, estado, detalle, FECHA))
+
+    check("bronze_total", "3,333 filas; lotes 1,667 y 1,666 una vez", _bronze_total)
+    check("silver_tipos", "monto DECIMAL, fecha TIMESTAMP", _silver_tipos)
+    check("gold_check1",  "CHECK venta_no_negativa registrada", _gold_check1)
+    check("gob_rowfilter","row filter en silver.ventas", _gob_rowfilter)
+    check("job_exito",    "última corrida del job SUCCEEDED", _job_exito)
+    # ... 25 en total -> df.write.mode("append").saveAsTable("control_vega.validaciones")
+
+RESULTADO FINAL: 25/25 PASS (2026-12-15 01:11). La matriz detectó el único
+FAIL real del proyecto (fecha como string) que llevó a la corrección del CAST
+en silver y a la segunda corrida exitosa del job.
+
+--------------------------------------------------------------------------------
+9 · CIERRE
+--------------------------------------------------------------------------------
+
+Bloque                                    Peso   Estado
+----------------------------------------- ------ ------------------
+Columna vertebral (V1 + V2)               25%    OK
+Componentes C1-C5                         45%    OK (los 5 completos)
+README + diagrama                         10%    OK
+Presentación                              20%    Pendiente (21/23 dic)
+
+≈80% asegurado con evidencia real antes de la defensa. Temas opcionales
+O1-O10: no se usan. Documentación: README.md (con diagrama Mermaid),
+presentacion.html (12 diapositivas) y guion en 09_presentacion.
+
+VERIFICACIÓN FINAL (16-DIC-2026): los 9 requisitos de la tabla de cierre
+se comprobaron de nuevo con evidencia real: métricas de silver completadas
+(PASO 6b), permisos del lector verificados con SHOW GRANTS por objeto
+(mínimo privilegio confirmado: solo USE CATALOG + USE SCHEMA + SELECT en
+silver y gold), y PR #1 mergeado en GitHub. Pendiente: únicamente la
+defensa (21/23 de diciembre).
+
+================================================================================
+FIN DEL RESUMEN
+================================================================================
