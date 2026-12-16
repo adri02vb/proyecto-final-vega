@@ -19,6 +19,11 @@ VERIFICACIÓN FINAL (16-DIC-2026):
   métricas de silver completadas (PASO 6b), permisos del lector
   verificados con SHOW GRANTS por objeto, y PR #1 mergeado.
 
+TEMAS OPCIONALES COMPLEMENTARIOS (16-DIC-2026):
+  O4 Monitoreo con alertas y O9 Agentes, implementados con
+  funcionalidades nativas sin tocar los componentes C1-C5.
+  Ver secciones 10 y 11.
+
 --------------------------------------------------------------------------------
 0 · INFRAESTRUCTURA (notebook 00_config)
 --------------------------------------------------------------------------------
@@ -361,6 +366,81 @@ FAIL real del proyecto (fecha como string) que llevó a la corrección del CAST
 en silver y a la segunda corrida exitosa del job.
 
 --------------------------------------------------------------------------------
+10 · TEMA OPCIONAL O4 · MONITOREO CON ALERTAS (COMPLEMENTARIO)  [OK]
+--------------------------------------------------------------------------------
+
+Agregado el 16-dic-2026 sin tocar ningún componente C1-C5. Verificación
+previa: Free Edition SÍ incluye la API de Quality Monitors, SQL Alerts
+nativas (V2) y evaluaciones "Run now" — el requisito se cumplió con
+funcionalidades nativas.
+
+Monitor nativo Data Profiling (snapshot) sobre la tabla gold:
+
+    POST /api/2.1/unity-catalog/tables/proyecto_final_vega.gold_vega.ventas_por_franquicia/monitor
+    { "assets_dir": "/Volumes/proyecto_final_vega/control_vega/o4_assets",
+      "output_schema_name": "proyecto_final_vega.control_vega",
+      "snapshot": {},
+      "schedule": {"quartz_cron_expression": "0 0 7 ? * *",
+                   "timezone_id": "America/Costa_Rica"},
+      "warehouse_id": "a9accb1278a16a03",
+      "notifications": {"on_failure": {"email_addresses": ["adriana.vega02@outlook.com"]}} }
+
+    Respuesta real: estado MONITOR_STATUS_PENDING -> ACTIVE
+    Dashboard de métricas: 01f1f8e7583c1e4e8552479911324654
+
+SQL Alert nativa: pf_vega_alerta_ventas_negativas (diaria, 8:00 am)
+
+    SELECT COUNT(*) AS ventas_negativas
+    FROM proyecto_final_vega.gold_vega.ventas_por_franquicia
+    WHERE venta_total < 0;      -- condición: ventas_negativas > 0
+
+    Evaluación registrada (Run now, 16-dic-2026):
+    estado = OK · resultado = 0 · operador = GREATER_THAN · umbral = 0
+    (0 no es mayor que 0: la alerta no se dispara, la regla se cumple)
+
+5 reglas de negocio con resultados reales, guardadas en la tabla nueva
+control_vega.monitoreo_calidad_o4:
+
+    regla                  valor                     estado
+    ventas negativas       0                         PASS
+    franquicias            48                        PASS
+    ids nulos              0                         PASS
+    transacciones malas    0                         PASS
+    ingresos gold vs silver 66,471.00 = 66,471.00    PASS
+
+Documentación completa en 12_O4_monitoreo_alertas.
+
+--------------------------------------------------------------------------------
+11 · TEMA OPCIONAL O9 · AGENTES (COMPLEMENTARIO)  [OK]
+--------------------------------------------------------------------------------
+
+Agente: Genie Code (agente nativo de Databricks sobre el workspace),
+hilo 540274835874808, 16-dic-2026.
+
+Prompt: "Auditar el estado del pipeline Medallón y analizar la calidad
+de sus resultados", sin modificaciones destructivas.
+
+Qué hizo: revisó los 12 notebooks/archivos del proyecto, consultó las
+tablas bronze/silver/gold/control, system tables e information_schema,
+y ejecutó 12 comprobaciones reales:
+
+    Verificación     Resultado                                      Estado
+    Bronze           3,333 filas (1,667 + 1,666), 3,333 llaves     OK
+    Silver           3,333 = 3,333 llaves únicas; 0 fechas nulas;
+                     0 montos malos; 0 sin franquicia               OK
+    Tipos            fecha TIMESTAMP · montos DECIMAL               OK
+    Gold             48 franquicias; venta mínima 177.00; 0 nulos  OK
+    Validaciones     25/25 PASS (2026-12-15 01:11)                 OK
+    Job              3 corridas SUCCEEDED                          OK
+    Gobernanza       Lector con mínimo privilegio (USE + SELECT)    OK
+
+Diagnóstico: pipeline saludable en todas las capas; 0 problemas nuevos
+y por eso ninguna corrección en esa intervención (las dos correcciones
+históricas — fecha STRING->TIMESTAMP y el lote re-ingestado — ya estaban
+implementadas y quedaron confirmadas por la auditoría). La auditoría es
+reproducible en la celda 8.3 de 13_O9_agentes.
+
+--------------------------------------------------------------------------------
 9 · CIERRE
 --------------------------------------------------------------------------------
 
@@ -371,9 +451,11 @@ Componentes C1-C5                         45%    OK (los 5 completos)
 README + diagrama                         10%    OK
 Presentación                              20%    Pendiente (21/23 dic)
 
-≈80% asegurado con evidencia real antes de la defensa. Temas opcionales
-O1-O10: no se usan. Documentación: README.md (con diagrama Mermaid),
-presentacion.html (12 diapositivas) y guion en 09_presentacion.
+≈80% asegurado con evidencia real antes de la defensa. Temas opcionales:
+se agregaron O4 y O9 como trabajo complementario (secciones 10 y 11),
+sin reemplazar ningún componente C1-C5 y sin sumar puntos a la rúbrica.
+Documentación: README.md (con diagrama Mermaid), presentacion.html (12
+diapositivas) y guion en 09_presentacion.
 
 VERIFICACIÓN FINAL (16-DIC-2026): los 9 requisitos de la tabla de cierre
 se comprobaron de nuevo con evidencia real: métricas de silver completadas
