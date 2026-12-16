@@ -65,22 +65,45 @@ flowchart LR
 | Validaciones (25 comprobaciones) | — | `06_validaciones` |
 | Guía de la presentación (20 min) | — | `09_presentacion` |
 
+**Temas opcionales:** el proyecto mantiene los cinco componentes obligatorios y **ninguno fue reemplazado por un opcional**. Como trabajo complementario se agregaron después los temas opcionales O4 (monitoreo con alertas) y O9 (agentes) — ver la sección «Temas opcionales adicionales». Decisión: los cinco componentes cubren el pipeline completo de punta a punta (ingesta → calidad → orquestación → gobernanza → CI/CD → observabilidad), y priorizarlos permite llegar a todos con evidencia dentro de los 20 minutos de la defensa.
+
 ### Columna vertebral
 
 * **V1 · Bronze incremental (Auto Loader):** ingesta desde el volume con `cloudFiles` + `schemaLocation` (checkpoint), `trigger(availableNow=True)`, `pathGlobFilter`, columna `archivo_origen` (`_metadata.file_path`) y `lote` por fila. Dos lotes ingeridos en dos pasadas (evidencia de conteo por lote: 1,667 + 1,666 = 3,333) y una re-ingesta que no agrega filas (idempotencia). Detalle del incidente de aprendizaje: un lote reescrito hizo que Auto Loader lo re-ingiriera; se corrigió (DROP + limpieza de checkpoint + re-ingesta limpia) y quedó documentado en `01_bronze`.
-* **V2 · Silver limpia:** `CAST` a `DECIMAL(10,2)` y `TIMESTAMP`, regla de nulos `coalesce(upper(trim(x)),'DESCONOCIDO')` (descartando filas sin llave), deduplicación por `row_number()` sobre `transactionID`, dos `LEFT JOIN` con las dimensiones, y métricas antes/después (perfilado bronze vs silver) + 5 asserts en el notebook.
+* **V2 · Silver limpia:** `CAST` a `DECIMAL(10,2)` y `TIMESTAMP`, regla de nulos `coalesce(upper(trim(x)),'DESCONOCIDO')` (descartando filas sin llave), deduplicación por `row_number()` sobre `transactionID`, dos `LEFT JOIN` con las dimensiones, y métricas antes/después (perfilado bronze vs silver, incluidos los registros descartados y las conversiones de tipos del PASO 6b) + 5 asserts en el notebook.
 
 ### Cinco componentes
 
 * **C1 · Gold y calidad:** tabla `ventas_por_franquicia` con `franchiseID NOT NULL`, `CHECK venta_no_negativa (venta_total >= 0)` y `CHECK transacciones_positivas (transacciones > 0)` aplicados por Databricks, prueba negativa con error literal de fila rechazada (`DELTA_VIOLATE_CONSTRAINT_WITH_VALUES`, SQLSTATE 23001) y verificación de que la tabla quedó intacta.
 * **C2 · Orquestación:** job de Lakeflow `pf_vega_orquestacion_medallon` con 4 tareas (bronze → silver → gold → gobernanza), dependencias, reintentos (silver 2, gold 2, gobernanza 1), disparador diario 6 a.m. (America/Costa_Rica) y corridas reales exitosas (`687383406728881` y `480786126643565`, SUCCEEDED).
 * **C3 · Gobernanza:** esquemas por capa, mínimo privilegio para el service principal lector (`USE CATALOG` + `USE SCHEMA` + `SELECT`, evidencia con `SHOW GRANTS`), row filter sobre `silver.ventas` por país con tabla de mapeo `gobernanza_vega.mapa_paises` y función `filtrar_pais`, column masks (`mask_email`, `mask_tarjeta`), y tags `clasificacion=pii` en `cardNumber` y `email_address`.
-* **C4 · CI/CD:** repositorio en GitHub, carpeta Git en el workspace, rama de trabajo `feature/proyecto-final-vega` integrada a `main` por Pull Request, y `databricks.yml` con targets `dev`/`prod`. Detalles en la sección 6.
+* **C4 · CI/CD:** repositorio en GitHub, carpeta Git en el workspace, rama de trabajo `feature/proyecto-final-vega` integrada a `main` por el **Pull Request #1** (merge `b6aca0e`, commit de documentación `34b94b6` sobre el commit inicial `d4d414c`), y `databricks.yml` con targets `dev`/`prod`. Detalles en la sección 6.
 * **C5 · Observabilidad:** consultas a `system.access.audit`, `system.access.table_lineage` y `system.lakeflow.job_run_timeline` con resultados reales del proyecto; Liquid Clustering (`CLUSTER BY (transactionID)`) + `OPTIMIZE` sobre la tabla más grande (`bronze.ventas_raw`) con evidencia en `DESCRIBE DETAIL` (clusteringColumns) y `DESCRIBE HISTORY` (operaciones OPTIMIZE/CLUSTER BY y las dos pasadas STREAMING UPDATE de la ingesta).
 
 ## 5. Validaciones
 
 El notebook `06_validaciones` ejecuta **25 comprobaciones** reales (infraestructura, bronze, silver, gold, gobernanza, orquestación y observabilidad) con estados PASS/FAIL/BLOCKED, y guarda cada corrida en la tabla Delta `control_vega.validaciones`. Última corrida: **25/25 PASS**.
+
+## Temas opcionales adicionales (O4 y O9)
+
+Trabajo complementario agregado el 16-dic-2026. **Los componentes obligatorios C1–C5 se conservan intactos**; estos opcionales no reemplazan ningún componente evaluable y no suman puntos a la rúbrica (los opcionales sustituyen, no añaden). Todos los recursos nuevos están identificados con O4/O9 y viven en el esquema de control o como recursos nuevos.
+
+**O4 · Monitoreo con alertas** (`12_O4_monitoreo_alertas`)
+
+* **Objetivo:** Data Quality Monitoring sobre la tabla gold, una SQL Alert que vigile una regla de negocio y una evaluación registrada.
+* **Implementación:** monitor nativo de Unity Catalog tipo **Data Profiling (snapshot)** sobre `gold_vega.ventas_por_franquicia` (diario 7:00 am, dashboard de métricas, correo si falla) + **SQL Alert nativa** `pf_vega_alerta_ventas_negativas` (consulta `COUNT(*) WHERE venta_total < 0`, condición `> 0`, diaria 8:00 am) + tabla de control nueva `control_vega.monitoreo_calidad_o4` con 5 reglas de negocio.
+* **Herramientas:** API de Quality Monitors, Alertas V2, Serverless Starter Warehouse.
+* **Evidencia:** monitor en estado ACTIVE con dashboard generado; evaluación de la alerta disparada y registrada el 16-dic-2026 (estado OK, resultado 0, umbral 0); 5/5 reglas PASS (0 ventas negativas · 48 franquicias · 0 nulos · 0 transacciones malas · ingresos gold = silver = 66,471.00).
+* **Limitaciones de Free Edition:** la tabla de métricas del monitor se materializa tras la primera corrida programada (7:00 am del día siguiente); Anomaly Detection (perfil inference_log) es para modelos con predicciones, por lo que el perfil correcto para una tabla de negocio es Data Profiling; la alerta notifica solo cuando el estado cambia.
+
+**O9 · Agentes** (`13_O9_agentes`)
+
+* **Agente utilizado:** Genie Code (agente nativo de Databricks sobre el workspace), hilo `540274835874808`, sin instalar Claude Code, Cursor ni Codex.
+* **Prompt:** auditar el estado del pipeline Medallón y analizar la calidad de sus resultados, sin modificaciones destructivas (documentado textualmente en el notebook).
+* **Tarea:** revisó los 12 notebooks y archivos del proyecto, consultó las tablas bronze/silver/gold/control, system tables e `information_schema`, y ejecutó 12 comprobaciones reales (conteos, duplicados, nulos, tipos, montos, fechas, validaciones, job, permisos).
+* **Resultados:** todo saludable — 3,333 filas sin duplicados, tipos correctos, 0 montos/fechas malos, gold 48 franquicias, 25/25 validaciones PASS, 3 corridas del job SUCCEEDED, permisos de gobernanza con mínimo privilegio.
+* **Correcciones:** la auditoría no encontró problemas nuevos, por lo que no se realizaron correcciones en esa intervención; el notebook documenta las dos correcciones históricas del mismo hilo (`fecha` STRING→TIMESTAMP y el lote re-ingestado por Auto Loader).
+* **Evidencia:** el notebook 13 incluye la auditoría reproducible en una celda ejecutable y las capturas manuales sugeridas de la conversación del agente.
 
 ## 6. CI/CD y estructura del repositorio
 
@@ -100,7 +123,13 @@ M4-proyecto-final-vega/
 ├── 07_preparacion_datos.ipynb # descarga a volume y lotes
 ├── 08_orquestacion.ipynb     # C2 · job bronze→silver→gold→gobernanza
 ├── 09_presentacion.ipynb     # guía de la presentación (20 min)
+├── 10_guia_examen.ipynb      # guía por componente del examen
+├── 11_resumen_proyecto.ipynb  # resumen detallado con código
+├── 12_O4_monitoreo_alertas.ipynb # O4 · monitor Data Profiling + SQL Alert
+├── 13_O9_agentes.ipynb       # O9 · auditoría del agente Genie Code
 ├── databricks.yml            # bundle con targets dev/prod
+├── presentacion.html         # diapositivas (12 pantallas)
+├── resumen_proyecto.txt      # resumen exportable
 ├── requirements.txt
 └── .gitignore
 ```
